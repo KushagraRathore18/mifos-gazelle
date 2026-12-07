@@ -1,20 +1,87 @@
 #!/bin/bash
 
+usage() {
+    cat <<EOF
+Usage: $(basename "$0") [-n <namespace>] [-h]
+
+Scan pods in a Kubernetes namespace and report Java JVM memory flags (in MB).
+
+Options:
+  -n <namespace>  Target Kubernetes namespace (defaults to current kubectl context namespace, or 'default')
+  -h, --help      Show this help message and exit
+
+Examples:
+  $(basename "$0")              # Scan pods in the active kubectl context namespace
+  $(basename "$0") -n mifosx    # Scan pods in the 'mifosx' namespace
+  $(basename "$0") -n paymenthub
+EOF
+}
+
+NAMESPACE=""
+
+if [[ "${1:-}" == "--help" ]]; then
+    usage
+    exit 0
+fi
+
+while getopts ":n:h" opt; do
+    case "$opt" in
+        n)
+            if [[ -z "$OPTARG" || "$OPTARG" == -* ]]; then
+                echo "Error: -n requires a valid namespace name." >&2
+                usage >&2
+                exit 1
+            fi
+            NAMESPACE="$OPTARG"
+            ;;
+        h)
+            usage
+            exit 0
+            ;;
+        :)
+            echo "Error: Option -$OPTARG requires an argument." >&2
+            usage >&2
+            exit 1
+            ;;
+        \?)
+            echo "Error: Unknown option -$OPTARG." >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+done
+shift $((OPTIND - 1))
+
+if [ $# -gt 0 ]; then
+    echo "Error: unexpected argument '$1'. Did you mean: -n $1" >&2
+    usage >&2
+    exit 1
+fi
+
 # Check if kubectl is installed
 if ! command -v kubectl &> /dev/null; then
-    echo "Error: kubectl is not installed."
+    echo "Error: kubectl is not installed." >&2
     exit 1
 fi
 
 # Check if bc is installed
 if ! command -v bc &> /dev/null; then
-    echo "Error: bc is not installed. Please install it (e.g., 'sudo apt install bc')."
+    echo "Error: bc is not installed. Please install it (e.g., 'sudo apt install bc')." >&2
     exit 1
 fi
 
-# Get current namespace
-NAMESPACE=$(kubectl config view --minify --output 'jsonpath={..namespace}')
-NAMESPACE=${NAMESPACE:-default}
+# Fall back to current kubectl context namespace if -n was not provided
+if [ -z "$NAMESPACE" ]; then
+    NAMESPACE=$(kubectl config view --minify --output 'jsonpath={..namespace}')
+    NAMESPACE=${NAMESPACE:-default}
+fi
+
+# Verify target namespace exists
+if ! kubectl get namespace "$NAMESPACE" &> /dev/null; then
+    echo "Error: could not find namespace '$NAMESPACE'." >&2
+    exit 1
+fi
+
 echo "Scanning pods in namespace: $NAMESPACE"
 echo "----------------------------------------"
 
